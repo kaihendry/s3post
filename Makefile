@@ -6,6 +6,12 @@ AWS_DEFAULT_REGION = ap-southeast-1
 DOMAINNAME = up.dabase.com
 ACMCERTIFICATEARN = arn:aws:acm:ap-southeast-1:407461997746:certificate/87b0fd84-fb44-4782-b7eb-d9c7f8714908
 
+.PHONY: deploy-inbox
+deploy-inbox:
+	aws --profile $(AWS_PROFILE) --region eu-west-2 cloudformation deploy \
+		--template-file inbox/template.yaml --stack-name s3post-inbox \
+		--capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
+
 deploy:
 	sam build
 	sam deploy --no-progressbar --resolve-s3 \

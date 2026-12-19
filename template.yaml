@@ -1,4 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
+# The Upvia inbox is a separate London stack. See inbox/template.yaml.
 Transform: AWS::Serverless-2016-10-31
 
 Parameters:
