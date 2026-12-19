@@ -112,9 +112,15 @@ func TestHeicprocess(t *testing.T) {
 	if _, err := lookPath("heif-convert"); err != nil {
 		t.Skip("heif-convert not found in PATH")
 	}
-	src := "/Users/hendry/Downloads/IMG_2618.HEIC"
-	if _, err := os.Stat(src); err != nil {
-		t.Skipf("test fixture not found: %s", src)
+	enc, err := exec.LookPath("heif-enc")
+	if err != nil {
+		t.Skip("heif-enc not found in PATH")
+	}
+	jpg := writeJPEG(t)
+	defer os.Remove(jpg)
+	src := filepath.Join(t.TempDir(), "phone.heic")
+	if out, err := exec.Command(enc, "-o", src, jpg).CombinedOutput(); err != nil {
+		t.Fatalf("generate HEIC: %v: %s", err, out)
 	}
 
 	dst := filepath.Join(t.TempDir(), "out.jpg")
