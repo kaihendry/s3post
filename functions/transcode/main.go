@@ -24,6 +24,8 @@ import (
 	"github.com/gen2brain/avif"
 )
 
+const immutableCacheControl = "public, max-age=31536000, immutable"
+
 type convert func(src string, dst string) error
 
 type S3upload struct {
@@ -63,9 +65,9 @@ func handler(ctx context.Context, evt events.SNSEvent) (string, error) {
 	switch mediatype := strings.ToLower(path.Ext(uploadObject.Key)); mediatype {
 	case ".png":
 		log.Info("png file")
-		info, err = transcode(pngquantprocess, uploadObject, uploadObject)
+		info, err = transcode(pngprocess, uploadObject, uploadObject)
 		if err != nil {
-			log.WithError(err).Error("failed to pngquant png file")
+			log.WithError(err).Error("failed to optimize png file")
 			return "", err
 		}
 		processedURL = uploadObject.URL
@@ -81,16 +83,8 @@ func handler(ctx context.Context, evt events.SNSEvent) (string, error) {
 			return "", err
 		}
 		processedURL = avifObject.URL
-		cfg, err := config.LoadDefaultConfig(ctx)
-		if err != nil {
-			return "", err
-		}
-		_, err = s3.NewFromConfig(cfg).DeleteObject(ctx, &s3.DeleteObjectInput{
-			Bucket: aws.String(uploadObject.Bucket),
-			Key:    aws.String(uploadObject.Key),
-		})
-		if err != nil {
-			log.WithError(err).Error("failed to delete source jpg")
+		if err := putRedirect(ctx, uploadObject.Bucket, uploadObject.Key, avifObject.Key); err != nil {
+			log.WithError(err).Error("failed to replace source jpg with redirect")
 			return "", err
 		}
 	case ".mov":
@@ -105,16 +99,8 @@ func handler(ctx context.Context, evt events.SNSEvent) (string, error) {
 			return "", err
 		}
 		processedURL = mp4Object.URL
-		cfg, err := config.LoadDefaultConfig(ctx)
-		if err != nil {
-			return "", err
-		}
-		_, err = s3.NewFromConfig(cfg).DeleteObject(ctx, &s3.DeleteObjectInput{
-			Bucket: aws.String(uploadObject.Bucket),
-			Key:    aws.String(uploadObject.Key),
-		})
-		if err != nil {
-			log.WithError(err).Error("failed to delete source mov")
+		if err := putRedirect(ctx, uploadObject.Bucket, uploadObject.Key, mp4Object.Key); err != nil {
+			log.WithError(err).Error("failed to replace source mov with redirect")
 			return "", err
 		}
 	case ".heic":
@@ -129,16 +115,8 @@ func handler(ctx context.Context, evt events.SNSEvent) (string, error) {
 			return "", err
 		}
 		processedURL = jpegObject.URL
-		cfg, err := config.LoadDefaultConfig(ctx)
-		if err != nil {
-			return "", err
-		}
-		_, err = s3.NewFromConfig(cfg).DeleteObject(ctx, &s3.DeleteObjectInput{
-			Bucket: aws.String(uploadObject.Bucket),
-			Key:    aws.String(uploadObject.Key),
-		})
-		if err != nil {
-			log.WithError(err).Error("failed to delete source heic")
+		if err := putRedirect(ctx, uploadObject.Bucket, uploadObject.Key, jpegObject.Key); err != nil {
+			log.WithError(err).Error("failed to replace source heic with redirect")
 			return "", err
 		}
 	case ".webp":
@@ -188,14 +166,42 @@ func put(src string, dst S3upload) (err error) {
 		return err
 	}
 	_, err = s3.NewFromConfig(cfg).PutObject(context.Background(), &s3.PutObjectInput{
-		Bucket:      aws.String(dst.Bucket),
-		Body:        f,
-		Key:         aws.String(dst.Key),
-		ContentType: aws.String(dst.ContentType),
+		Bucket:       aws.String(dst.Bucket),
+		Body:         f,
+		Key:          aws.String(dst.Key),
+		ContentType:  aws.String(dst.ContentType),
+		CacheControl: aws.String(immutableCacheControl),
 	})
 	if err != nil {
 		log.WithError(err).Fatal("failed to upload to s3")
 	}
+	return err
+}
+
+func redirectLocation(dstKey string) string {
+	return "/" + strings.TrimPrefix(dstKey, "/")
+}
+
+// putRedirect overwrites srcKey with a 0-byte S3 website redirect object pointing to dstKey
+// so links shared before transcoding finishes return 301 Moved Permanently instead of 404.
+func putRedirect(ctx context.Context, bucket, srcKey, dstKey string) error {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return err
+	}
+	loc := redirectLocation(dstKey)
+	log.WithFields(log.Fields{
+		"bucket":   bucket,
+		"srcKey":   srcKey,
+		"location": loc,
+	}).Info("replacing source object with 301 redirect")
+	_, err = s3.NewFromConfig(cfg).PutObject(ctx, &s3.PutObjectInput{
+		Bucket:                  aws.String(bucket),
+		Key:                     aws.String(srcKey),
+		Body:                    strings.NewReader(""),
+		WebsiteRedirectLocation: aws.String(loc),
+		CacheControl:            aws.String(immutableCacheControl),
+	})
 	return err
 }
 
@@ -289,8 +295,27 @@ func ffmpegprocess(src string, dst string) (err error) {
 		log.WithError(err).Error("no ffmpeg binary found")
 		return err
 	}
+	args := []string{
+		"-y",
+		"-i", src,
+		"-movflags", "+faststart",
+		"-c:v", "libx264",
+		"-preset", "slow",
+		"-crf", "20",
+		"-pix_fmt", "yuv420p",
+		"-c:a", "aac",
+		"-b:a", "160k",
+	}
+	if isHDR(src) {
+		log.Info("HDR input detected, applying SDR tonemapping")
+		args = append(args,
+			"-vf", "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p",
+		)
+	}
+	args = append(args, dst)
+
 	log.Infof("Launching ffmpeg: %s -> %s", src, dst)
-	cmd := exec.Command(path, "-y", "-i", src, "-movflags", "+faststart", "-c:v", "libx264", dst)
+	cmd := exec.Command(path, args...)
 	// create a pipe for the output of the script
 	// https://stackoverflow.com/a/48381051/4534
 	cmdReader, err := cmd.StderrPipe()
@@ -318,6 +343,25 @@ func ffmpegprocess(src string, dst string) (err error) {
 	return err
 }
 
+func isHDR(file string) bool {
+	p, err := lookPath("ffprobe")
+	if err != nil {
+		return false
+	}
+	out, err := exec.Command(p,
+		"-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "stream=color_transfer",
+		"-of", "default=noprint_wrappers=1:nokey=1",
+		file,
+	).Output()
+	if err != nil {
+		return false
+	}
+	trc := strings.TrimSpace(string(out))
+	return trc == "arib-std-b67" || trc == "smpte2084"
+}
+
 func heicprocess(src string, dst string) (err error) {
 	p, err := lookPath("heif-convert")
 	if err != nil {
@@ -326,11 +370,32 @@ func heicprocess(src string, dst string) (err error) {
 	}
 	log.Infof("Converting HEIC to JPEG: %s -> %s", src, dst)
 	absP, _ := filepath.Abs(p)
-	cmd := exec.Command(p, src, dst)
+	cmd := exec.Command(p, "-q", "90", src, dst)
 	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Dir(absP))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		log.WithError(err).Errorf("heif-convert failed: %s", out)
+	}
+	return err
+}
+
+func pngprocess(src string, dst string) error {
+	if _, err := lookPath("oxipng"); err == nil {
+		return oxipngprocess(src, dst)
+	}
+	return pngquantprocess(src, dst)
+}
+
+func oxipngprocess(src string, dst string) error {
+	p, err := lookPath("oxipng")
+	if err != nil {
+		log.WithError(err).Error("no oxipng binary found")
+		return err
+	}
+	out, err := exec.Command(p, "-o", "4", "--strip", "safe", "--out", dst, src).CombinedOutput()
+	if err != nil {
+		log.WithError(err).Errorf("oxipng failed: %s", out)
+		return err
 	}
 	return err
 }
@@ -388,7 +453,10 @@ func avifprocess(src string, dst string) error {
 	}
 	defer out.Close()
 
-	return avif.Encode(out, img)
+	return avif.Encode(out, img, avif.Options{
+		Quality: 75,
+		Speed:   6,
+	})
 }
 
 func cwebpprocess(src string, dst string) (err error) {
@@ -398,7 +466,7 @@ func cwebpprocess(src string, dst string) (err error) {
 		log.WithError(err).Error("no cwebp binary found")
 		return err
 	}
-	out, err = exec.Command(path, "-q", "80", src, "-o", dst).CombinedOutput()
+	out, err = exec.Command(path, "-q", "82", "-m", "6", src, "-o", dst).CombinedOutput()
 	if err != nil {
 		log.WithError(err).Errorf("cwebp failed: %s", out)
 		return err

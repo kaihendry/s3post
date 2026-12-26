@@ -6,7 +6,12 @@ AWS_DEFAULT_REGION = ap-southeast-1
 DOMAINNAME = up.dabase.com
 ACMCERTIFICATEARN = arn:aws:acm:ap-southeast-1:407461997746:certificate/87b0fd84-fb44-4782-b7eb-d9c7f8714908
 
-.PHONY: deploy-inbox
+LIBWEBP_VERSION = 1.6.0
+OXIPNG_VERSION = 10.2.1
+FFMPEG_RELEASE = n9.1-latest-linuxarm64-gpl-shared-9.1
+
+.PHONY: deploy-inbox deploy build-MainFunction build-TranscodeFunction download-bins validate destroy logs clean
+
 deploy-inbox:
 	aws --profile $(AWS_PROFILE) --region eu-west-2 cloudformation deploy \
 		--template-file inbox/template.yaml --stack-name s3post-inbox \
@@ -29,30 +34,34 @@ build-MainFunction:
 
 build-TranscodeFunction:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o $(ARTIFACTS_DIR)/bootstrap ./functions/transcode/
-	cp functions/transcode/bin/* $(ARTIFACTS_DIR)/
+	cp -f functions/transcode/bin/* $(ARTIFACTS_DIR)/
 
 download-bins:
+	rm -rf functions/transcode/bin
 	mkdir -p functions/transcode/bin
-	# jpegtran + libjpeg.so.62 (arm64) from libjpeg-turbo
-	curl -Lo /tmp/ljt.deb https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.4.1/libjpeg-turbo-official_3.1.4.1_arm64.deb
-	cd /tmp && mkdir -p ljt && ar x ljt.deb && tar xf data.tar.xz -C ljt/
-	cp /tmp/ljt/opt/libjpeg-turbo/bin/jpegtran functions/transcode/bin/
-	cp /tmp/ljt/opt/libjpeg-turbo/lib64/libjpeg.so.62 functions/transcode/bin/
-	# cwebp (arm64, static) from Google
-	curl -Lo /tmp/libwebp.tar.gz https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-linux-aarch64.tar.gz
+	# cwebp (arm64, static) from Google libwebp
+	curl -fsSLo /tmp/libwebp.tar.gz https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$(LIBWEBP_VERSION)-linux-aarch64.tar.gz
 	tar xf /tmp/libwebp.tar.gz -C /tmp/
-	cp /tmp/libwebp-1.6.0-linux-aarch64/bin/cwebp functions/transcode/bin/
-	# ffmpeg (arm64, static) from johnvansickle.com
-	curl -Lo /tmp/ffmpeg.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz
+	cp -f /tmp/libwebp-$(LIBWEBP_VERSION)-linux-aarch64/bin/cwebp functions/transcode/bin/
+	# oxipng (arm64, static musl) for lossless PNG compression
+	curl -fsSLo /tmp/oxipng.tar.gz https://github.com/oxipng/oxipng/releases/download/v$(OXIPNG_VERSION)/oxipng-$(OXIPNG_VERSION)-aarch64-unknown-linux-musl.tar.gz
+	tar xf /tmp/oxipng.tar.gz -C /tmp/
+	cp -f /tmp/oxipng-$(OXIPNG_VERSION)-aarch64-unknown-linux-musl/oxipng functions/transcode/bin/
+	# ffmpeg + ffprobe (arm64, GPL) from FFmpeg-Builds. The static pair is over Lambda's 250MB unzipped limit,
+	# so use the shared build. Lambda's default LD_LIBRARY_PATH includes the package root.
+	curl -fsSLo /tmp/ffmpeg.tar.xz https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-$(FFMPEG_RELEASE).tar.xz
 	tar xf /tmp/ffmpeg.tar.xz -C /tmp/
-	cp /tmp/ffmpeg-*-arm64-static/ffmpeg /tmp/ffmpeg-*-arm64-static/ffprobe functions/transcode/bin/
-	# heif-convert (arm64) + shared libs from Amazon Linux 2023 for HEIC->JPEG conversion
+	cp -f /tmp/ffmpeg-$(FFMPEG_RELEASE)/bin/ffmpeg /tmp/ffmpeg-$(FFMPEG_RELEASE)/bin/ffprobe functions/transcode/bin/
+	for l in /tmp/ffmpeg-$(FFMPEG_RELEASE)/lib/lib*.so.*; do case $$l in *.so.*.*) ;; *) cp -fL $$l functions/transcode/bin/;; esac; done
+	# heif-convert (arm64) + non-glibc shared libs from Amazon Linux 2023 for HEIC->JPEG conversion
 	docker run --rm --platform linux/arm64 \
 		-v $(PWD)/functions/transcode/bin:/out \
 		amazonlinux:2023 bash -c \
 		"dnf install -y libheif-tools findutils 2>/dev/null >/dev/null && \
-		 cp /usr/bin/heif-convert /out/ && \
-		 ldd /usr/bin/heif-convert | awk '\$$2==\"=>\" && \$$3~/^\// {print \$$3}' | xargs -I{} cp -n {} /out/"
+		 cp -f /usr/bin/heif-convert /out/ && \
+		 ldd /usr/bin/heif-convert | awk '\$$2==\"=>\" && \$$3~/^\// {print \$$3}' | \
+		 grep -Ev '/(libc|libm|libdl|librt|libpthread|libresolv|ld-linux).*\.so' | \
+		 xargs -I{} cp -f {} /out/"
 	chmod +x functions/transcode/bin/*
 
 validate:

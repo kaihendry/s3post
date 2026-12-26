@@ -63,6 +63,8 @@ Resources:
       Policies:
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt UploadTopic.TopicName
+        - S3ReadPolicy:
+            BucketName: !Ref Bucket
         - S3WritePolicy:
             BucketName: !Ref Bucket
       Events:
@@ -89,7 +91,7 @@ Resources:
       CodeUri: .
       Handler: bootstrap
       Runtime: provided.al2023
-      Timeout: 300
+      Timeout: 900
       MemorySize: 10240
       Environment:
         Variables:

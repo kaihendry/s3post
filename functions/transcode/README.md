@@ -1,13 +1,2 @@
-# Static binaries FTW
-
-## cjpeg-static
-
-Compiled like so https://s.natalian.org/2018-11-25/cjpeg-static.mp4
-
-## ffmpeg
-
-https://johnvansickle.com/ffmpeg/
-
-## pngquant
-
-https://github.com/imagemin/pngquant-bin/tree/master/vendor/linux/x64
+Binaries in `bin/` come from `make download-bins`. They must stay under Lambda's
+250 MB unzipped limit, together with the Go binary.

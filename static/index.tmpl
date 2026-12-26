@@ -1,27 +1,97 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+<meta charset="utf-8">
 <title>Upload to S3</title>
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://newcss.net/lite.css">
-<script src="static/main.js"></script>
+<style>
+  .field {
+    display: block;
+    margin-bottom: 1rem;
+  }
+  .field input[type="text"],
+  .field input[type="file"] {
+    display: block;
+    width: 100%;
+    margin-top: 0.35rem;
+    box-sizing: border-box;
+  }
+  .actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+  }
+  #progressWrap {
+    margin: 1rem 0;
+  }
+  #progress {
+    width: 100%;
+    height: 1.25rem;
+    display: block;
+  }
+  #progressText {
+    font-size: 0.9rem;
+    margin-top: 0.25rem;
+    opacity: 0.85;
+  }
+  #preview {
+    margin: 1rem 0;
+  }
+  #preview img,
+  #preview video {
+    max-width: 100%;
+    max-height: 360px;
+    border-radius: 4px;
+    display: block;
+  }
+  #result {
+    margin: 1rem 0;
+    word-break: break-word;
+  }
+  .result-actions {
+    display: inline-flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin-left: 0.5rem;
+  }
+  .error {
+    color: #c62828;
+  }
+</style>
+<script src="/static/main.js" defer></script>
 </head>
 <body>
 
-<div id="result"></div>
+<form id="uploadForm" class="inputs" data-bucket="{{ .BUCKET }}">
+  <label class="field">
+    <strong>Optional:</strong> Upload file name
+    <input type="text" pattern="([0-9]|[A-Z]|[a-z]|[!\-_.*'\(\)])+" id="filename" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Leave blank to keep original filename">
+  </label>
 
-<form class=inputs onsubmit="return fileSelected(this);">
-<label>
-<strong>Optional:</strong> Upload file name
-<input type=text pattern="([0-9]|[A-Z]|[a-z]|[!\-_.*'\(\)])+" id=filename autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-</label>
-<label>Upload file <input id="uploadFile" type=file accept="image/heic,image/heif,image/*,video/*" required></label>
-<input id="uploadButton" name="uploadButton" type=submit value="Upload" disabled>
-<input type="reset">
+  <label class="field">
+    <strong>Upload file</strong>
+    <input id="uploadFile" type="file" accept="image/heic,image/heif,image/*,video/*" required>
+  </label>
+
+  <div class="actions">
+    <button id="uploadButton" name="uploadButton" type="submit" disabled>Upload</button>
+    <button id="cancelButton" type="button" hidden>Cancel</button>
+    <button id="resetButton" type="reset">Reset</button>
+  </div>
 </form>
 
-<p>Bucket: <code>{{ .BUCKET }}</code></p>
+<div id="progressWrap" hidden>
+  <progress id="progress" value="0" max="100"></progress>
+  <div id="progressText"></div>
+</div>
+
+<div id="result" role="status" aria-live="polite"></div>
+<div id="preview" hidden></div>
+
+<p>Bucket: <code>{{ if .BUCKET }}{{ .BUCKET }}{{ else }}(not configured){{ end }}</code></p>
 
 </body>
 </html>

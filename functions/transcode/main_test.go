@@ -261,3 +261,76 @@ func TestAvifprocessAutoRotation(t *testing.T) {
 		t.Fatalf("expected 50×100 after auto-rotation, got %d×%d", cfg.Width, cfg.Height)
 	}
 }
+
+func TestRedirectLocation(t *testing.T) {
+	cases := map[string]string{
+		"2026-12-26/swampy.mp4":  "/2026-12-26/swampy.mp4",
+		"/2026-12-26/photo.avif": "/2026-12-26/photo.avif",
+	}
+	for in, want := range cases {
+		if got := redirectLocation(in); got != want {
+			t.Errorf("redirectLocation(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOxipngprocess(t *testing.T) {
+	if _, err := lookPath("oxipng"); err != nil {
+		t.Skip("oxipng not found in PATH")
+	}
+	src := writePNG(t)
+	defer os.Remove(src)
+
+	dst := filepath.Join(t.TempDir(), "out.png")
+	if err := pngprocess(src, dst); err != nil {
+		t.Fatalf("pngprocess failed: %v", err)
+	}
+	f, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := png.Decode(f); err != nil {
+		t.Fatalf("output is not a valid PNG: %v", err)
+	}
+}
+
+// iPhones record 10-bit HLG by default; the output must be 8-bit SDR to play everywhere.
+func TestFfmpegprocessHDR(t *testing.T) {
+	p, err := lookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not found in PATH")
+	}
+	filters, _ := exec.Command(p, "-hide_banner", "-filters").Output()
+	if !strings.Contains(string(filters), " zscale ") {
+		t.Skip("ffmpeg built without zscale")
+	}
+	src := filepath.Join(t.TempDir(), "hdr.mov")
+	out, err := exec.Command(p, "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10:duration=1",
+		"-vf", "format=yuv420p10le", "-c:v", "libx265",
+		"-x265-params", "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+		"-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", src).CombinedOutput()
+	if err != nil {
+		t.Skipf("could not create HDR test mov: %v\n%s", err, out)
+	}
+	if !isHDR(src) {
+		t.Fatal("HLG source not detected as HDR")
+	}
+
+	dst := filepath.Join(t.TempDir(), "out.mp4")
+	if err := ffmpegprocess(src, dst); err != nil {
+		t.Fatalf("ffmpegprocess failed: %v", err)
+	}
+	probe, err := lookPath("ffprobe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := exec.Command(probe, "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=codec_name,pix_fmt,color_transfer", "-of", "csv=p=0", dst).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(info)); got != "h264,yuv420p,bt709" {
+		t.Fatalf("got %q, want h264,yuv420p,bt709", got)
+	}
+}
