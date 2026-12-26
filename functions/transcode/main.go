@@ -34,10 +34,6 @@ type S3upload struct {
 }
 
 func main() {
-	if os.Getenv("PUBLIC_BUCKET") != "" {
-		lambda.Start(handleInbox)
-		return
-	}
 	lambda.Start(handler)
 }
 

@@ -1,16 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Transform: AWS::Serverless-2016-10-31
-Description: Private Upvia inbox and media transcoder
-
-Parameters:
-  PublicBucket:
-    Type: String
-    Default: s.natalian.org
-  PublicRegion:
-    Type: String
-    Default: ap-southeast-1
-  NotifyTopic:
-    Type: String
+Description: Private Upvia inbox
 
 Resources:
   Inbox:
@@ -27,7 +16,7 @@ Resources:
         Rules:
           - Id: ExpireUploads
             Status: Enabled
-            ExpirationInDays: 1
+            ExpirationInDays: 7
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
 
@@ -43,62 +32,7 @@ Resources:
                 Action: s3:PutObject
                 Resource: !Sub "${Inbox.Arn}/*"
 
-  Processor:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: ../.aws-sam/inbox/
-      Architectures: [arm64]
-      Runtime: provided.al2023
-      Handler: bootstrap
-      MemorySize: 4096
-      EphemeralStorage:
-        Size: 2048
-      Timeout: 900
-      ReservedConcurrentExecutions: 2
-      Environment:
-        Variables:
-          PUBLIC_BUCKET: !Ref PublicBucket
-          PUBLIC_REGION: !Ref PublicRegion
-          TOPIC: !Ref NotifyTopic
-      Events:
-        Upload:
-          Type: S3
-          Properties:
-            Bucket: !Ref Inbox
-            Events: s3:ObjectCreated:*
-            Filter:
-              S3Key:
-                Rules:
-                  - Name: prefix
-                    Value: uploads/
-      Policies:
-        - Statement:
-            - Effect: Allow
-              Action: s3:PutObject
-              Resource: !Sub "arn:${AWS::Partition}:s3:::${PublicBucket}/????-??-??/*"
-              Condition:
-                "Null":
-                  s3:if-none-match: "false"
-            - Effect: Allow
-              Action: sns:Publish
-              Resource: !Ref NotifyTopic
-
-  # Attach separately so the bucket's notification can reference the function.
-  ReadInbox:
-    Type: AWS::IAM::Policy
-    Properties:
-      PolicyName: ReadUploads
-      Roles: [!Ref ProcessorRole]
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Action: s3:GetObject
-            Resource: !Sub "${Inbox.Arn}/uploads/*"
-
 Outputs:
-  ProcessorName:
-    Value: !Ref Processor
   BucketName:
     Value: !Ref Inbox
   UserName:
