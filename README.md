@@ -32,15 +32,3 @@ Limits: the Lambda stops after 15 minutes, and the source plus output must fit i
     make deploy          # needs sam, and PASSWORD in the environment
 
 Without sam installed: `uv run --no-project --with aws-sam-cli make deploy`
-
-## Upvia inbox in London
-
-`make deploy-inbox` deploys [a private bucket](inbox/template.yaml) in
-eu-west-2, separate from the Singapore app. Uploads stay private, are not
-transcoded or copied to s.natalian.org, and expire after 7 days.
-
-The `s3post-inbox` stack outputs the bucket and IAM user names. Create the
-access key separately and enter it in Upvia. Keep secrets out of stack outputs
-and Git. The key grants only uploads, so Upvia's download links don't work. Its
-initial connection check also needs temporary bucket listing and read access
-to `uploads/upvia-connection-test-*.txt`. Remove those permissions after setup.
